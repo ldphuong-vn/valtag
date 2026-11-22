@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { api } from '@/lib/api-client'
-import type { AccessRequest, DynamicLease, DynamicProvider, Organization, Workspace } from '@/types/api'
-import { Building2, Plus } from 'lucide-react'
+import type { AccessRequest, DynamicLease, DynamicProvider, Organization, Project, Workspace } from '@/types/api'
+import { Building2, FolderOpen, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,7 +13,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 // Overview — the "who holds what right now" screen, plus the org home
-// (single-org policy 2026-11-21: the /orgs pages folded in here).
+// (single-org policy 2026-11-21: /orgs folded in here, and — flatten UI —
+// projects are shown directly under the org; the workspace layer stays an
+// implementation detail: one auto-created workspace per org).
 // All data comes from APIs that already exist.
 interface VerifyShape {
   valid: boolean
@@ -33,6 +35,10 @@ interface OrgMember {
   role: string
 }
 
+interface OrgProject extends Project {
+  wsName: string
+}
+
 function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 }
@@ -46,15 +52,17 @@ function remaining(expiresAt: string): string {
 
 export default function OverviewPage() {
   const [pending, setPending] = useState<AccessRequest[] | null>(null)
-  const [secretsCount, setSecretsCount] = useState<number | null>(null)
+  const [secretsArr, setSecretsArr] = useState<import('@/types/api').Secret[] | null>(null)
   const [leases, setLeases] = useState<ActiveLease[] | null>(null)
   const [verify, setVerify] = useState<VerifyShape | null>(null)
   const [verifyHidden, setVerifyHidden] = useState(false)
 
-  // org home (single-org policy)
+  // org home (single-org policy — flatten UI: org → projects trực tiếp)
   const [org, setOrg] = useState<Organization | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [projects, setProjects] = useState<OrgProject[]>([])
   const [members, setMembers] = useState<OrgMember[]>([])
+  const [currentProjectId, setCurrentProjectId] = useState('')
   const [currentWsId, setCurrentWsId] = useState('')
   const [showWsCreate, setShowWsCreate] = useState(false)
   const [wsName, setWsName] = useState('')
@@ -62,6 +70,12 @@ export default function OverviewPage() {
   const [slugTouched, setSlugTouched] = useState(false)
   const [creatingWs, setCreatingWs] = useState(false)
   const [wsError, setWsError] = useState('')
+  const [showProjCreate, setShowProjCreate] = useState(false)
+  const [projName, setProjName] = useState('')
+  const [projSlug, setProjSlug] = useState('')
+  const [projSlugTouched, setProjSlugTouched] = useState(false)
+  const [creatingProj, setCreatingProj] = useState(false)
+  const [projError, setProjError] = useState('')
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('member')
@@ -73,6 +87,7 @@ export default function OverviewPage() {
     let alive = true
     async function load() {
       // org home — the single org this user belongs to
+      let wsList: Workspace[] = []
       try {
         const orgsRes = await api.orgs.list()
         const first = orgsRes.orgs[0] ?? null
@@ -82,25 +97,40 @@ export default function OverviewPage() {
             api.workspaces.list(first.id),
             api.orgs.getMembers(first.id).catch(() => ({ members: [] as OrgMember[] })),
           ])
+          wsList = wsRes.workspaces ?? []
           if (alive) {
-            setWorkspaces(wsRes.workspaces ?? [])
-            setMembers((memRes as { members?: OrgMember[] }).members ?? [])
+            setWorkspaces(wsList)
+            setMembers(((memRes as { members?: OrgMember[] }).members) ?? [])
           }
         } else if (alive) {
           setWorkspaces([])
           setMembers([])
         }
-      } catch { if (alive) { setOrg(null); setWorkspaces([]) } }
+      } catch { if (alive) { setOrg(null); setWorkspaces([]); setMembers([]) } }
+
+      // projects across the org's workspaces (flatten UI: shown under the org)
+      const flat: OrgProject[] = []
+      for (const ws of wsList) {
+        try {
+          const pr = await api.projects.list(ws.id)
+          for (const p of pr.projects ?? []) flat.push({ ...p, wsName: ws.name })
+        } catch { /* skip inaccessible workspace */ }
+      }
+      if (alive) {
+        setProjects(flat)
+        setCurrentProjectId(localStorage.getItem('valt_current_project') ?? '')
+        setCurrentWsId(localStorage.getItem('valt_current_workspace') ?? '')
+      }
+
+      try {
+        const s = await api.secrets.list()
+        if (alive) setSecretsArr(s.secrets ?? [])
+      } catch { if (alive) setSecretsArr([]) }
 
       try {
         const r = await api.requests.list('pending')
         if (alive) setPending(r.requests ?? [])
       } catch { if (alive) setPending([]) }
-
-      try {
-        const s = await api.secrets.list()
-        if (alive) setSecretsCount((s.secrets ?? []).length)
-      } catch { if (alive) setSecretsCount(0) }
 
       try {
         const pid = localStorage.getItem('valt_current_project') ?? ''
@@ -161,6 +191,12 @@ export default function OverviewPage() {
     setCurrentWsId(ws.id)
   }
 
+  function selectProject(projectId: string) {
+    localStorage.setItem('valt_current_project', projectId)
+    window.dispatchEvent(new Event('valtag:project-changed'))
+    setCurrentProjectId(projectId)
+  }
+
   async function createWorkspace() {
     if (!org || !wsName.trim() || !wsSlug.trim()) return
     setCreatingWs(true)
@@ -180,6 +216,23 @@ export default function OverviewPage() {
     }
   }
 
+  async function createProject() {
+    const ws = workspaces[0]
+    if (!ws || !projName.trim() || !projSlug.trim()) return
+    setCreatingProj(true)
+    setProjError('')
+    try {
+      const created = await api.projects.create(ws.id, { name: projName.trim(), slug: projSlug.trim() })
+      setShowProjCreate(false)
+      setProjName(''); setProjSlug(''); setProjSlugTouched(false)
+      if (created?.id) selectProject(created.id)
+    } catch (err) {
+      setProjError(err instanceof Error ? err.message : 'Failed to create project')
+    } finally {
+      setCreatingProj(false)
+    }
+  }
+
   async function inviteMember() {
     if (!org || !inviteEmail.trim()) return
     setInviting(true)
@@ -195,6 +248,10 @@ export default function OverviewPage() {
       setInviting(false)
     }
   }
+
+  const secretsCount = secretsArr?.length ?? null
+  const secretsPerProject = (projectId: string) =>
+    (secretsArr ?? []).filter(s => s.project_id === projectId).length
 
   const stat = (label: string, value: string | number | null, href: string, accent: string) => (
     <Link href={href} className="rounded-xl border bg-card p-4 hover:border-primary/50 transition-colors">
@@ -224,7 +281,9 @@ export default function OverviewPage() {
         </p>
       </div>
 
-      {/* Your organization — folded in here (single-org policy, /orgs removed) */}
+      {/* Your organization — folded in here (single-org policy, /orgs removed).
+          Flatten UI: projects render directly under the org — the workspace
+          layer is an implementation detail (one auto-created ws per org). */}
       {org && (
         <Card>
           <CardHeader className="pb-3">
@@ -232,37 +291,74 @@ export default function OverviewPage() {
               <CardTitle className="text-base flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-muted-foreground" /> {org.name}
               </CardTitle>
+              <Button size="sm" variant="outline" onClick={() => { setShowProjCreate(true); setProjName(''); setProjSlug(''); setProjSlugTouched(false); setProjError('') }}>
+                <Plus className="w-4 h-4" /> New project
+              </Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="space-y-2">
-              {workspaces.map(ws => (
-                <div key={ws.id} className="flex items-center justify-between rounded-md border px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium truncate">{ws.name}</span>
-                      {currentWsId === ws.id && (
-                        <Badge variant="secondary" className="text-green-600 dark:text-green-400 border border-green-600/30 bg-green-500/10">
-                          current
-                        </Badge>
-                      )}
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+                Projects ({projects.length})
+              </div>
+              <div className="space-y-2">
+                {projects.map(p => {
+                  const count = secretsPerProject(p.id)
+                  const isCurrent = currentProjectId === p.id
+                  return (
+                    <div key={p.id} className="flex items-center justify-between rounded-md border px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <FolderOpen className="w-4 h-4 shrink-0 text-muted-foreground" />
+                          <span className="text-sm font-medium truncate">{p.name}</span>
+                          {isCurrent && (
+                            <Badge variant="secondary" className="text-green-600 dark:text-green-400 border border-green-600/30 bg-green-500/10">
+                              current
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground font-mono">{p.slug} · {count} secret{count === 1 ? '' : 's'}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Link href={`/projects/${p.id}/policies`} className="text-xs text-primary hover:underline">Policies</Link>
+                        <Button
+                          size="sm"
+                          variant={isCurrent ? 'ghost' : 'outline'}
+                          disabled={isCurrent}
+                          onClick={() => selectProject(p.id)}
+                        >
+                          {isCurrent ? 'Current' : 'Set current'}
+                        </Button>
+                      </div>
                     </div>
-                    <p className="text-xs text-muted-foreground font-mono">{ws.slug}</p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant={currentWsId === ws.id ? 'ghost' : 'outline'}
-                    disabled={currentWsId === ws.id}
-                    onClick={() => selectWorkspace(ws)}
-                  >
-                    {currentWsId === ws.id ? 'Current' : 'Set current'}
-                  </Button>
-                </div>
-              ))}
+                  )
+                })}
+                {projects.length === 0 && (
+                  <p className="text-xs text-muted-foreground">No projects yet — create the first one to start storing secrets.</p>
+                )}
+              </div>
             </div>
-            <Button size="sm" variant="outline" onClick={() => { setShowWsCreate(true); setWsName(''); setWsSlug(''); setSlugTouched(false); setWsError('') }}>
-              <Plus className="w-4 h-4" /> New workspace
-            </Button>
+
+            {/* Workspaces: implementation detail — one compact line */}
+            <div className="border-t pt-3 text-xs text-muted-foreground">
+              Workspaces: {workspaces.map((w, i) => (
+                <span key={w.id}>
+                  {i > 0 && ', '}
+                  <button
+                    className={cnWs(w.id === currentWsId)}
+                    onClick={() => selectWorkspace(w)}
+                    title="Switch workspace"
+                  >
+                    {w.name}
+                  </button>
+                  {w.id === currentWsId && ' (current)'}
+                </span>
+              ))}
+              {' · '}
+              <button className="text-primary hover:underline" onClick={() => { setShowWsCreate(true); setWsName(''); setWsSlug(''); setSlugTouched(false); setWsError('') }}>
+                New workspace
+              </button>
+            </div>
 
             <div className="border-t pt-3">
               <div className="flex items-center justify-between mb-2">
@@ -446,6 +542,55 @@ export default function OverviewPage() {
           {wsError && <p className="text-sm text-destructive">{wsError}</p>}
         </DialogContent>
       </Dialog>
+
+      {/* New project dialog */}
+      <Dialog open={showProjCreate} onOpenChange={setShowProjCreate}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>New project</DialogTitle>
+            <DialogDescription>
+              A project is a locked drawer for one system&apos;s secrets, policies and providers.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="ov-proj-name">Name</Label>
+              <Input
+                id="ov-proj-name"
+                value={projName}
+                autoFocus
+                onChange={e => {
+                  setProjName(e.target.value)
+                  if (!projSlugTouched) setProjSlug(slugify(e.target.value))
+                }}
+                placeholder="e.g. platform-prod"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ov-proj-slug">Slug</Label>
+              <Input
+                id="ov-proj-slug"
+                value={projSlug}
+                onChange={e => { setProjSlugTouched(true); setProjSlug(e.target.value) }}
+                placeholder="platform-prod"
+              />
+            </div>
+          </div>
+          <DialogFooter className="pt-2">
+            <Button variant="outline" onClick={() => setShowProjCreate(false)}>Cancel</Button>
+            <Button disabled={creatingProj || !projName.trim() || !projSlug.trim()} onClick={() => void createProject()}>
+              {creatingProj ? 'Creating…' : 'Create project'}
+            </Button>
+          </DialogFooter>
+          {projError && <p className="text-sm text-destructive">{projError}</p>}
+        </DialogContent>
+      </Dialog>
     </div>
   )
+}
+
+function cnWs(isCurrent: boolean): string {
+  return isCurrent
+    ? 'font-semibold text-foreground underline'
+    : 'hover:text-foreground hover:underline'
 }

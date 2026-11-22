@@ -154,9 +154,9 @@ func (s *Service) ListSecrets(ctx context.Context, userID, name, projectID strin
 
 	args = append(args, limit, offset)
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, user_id, name, description, credential_type, source, version, policy, created_at, updated_at
+		`SELECT id, user_id, project_id, name, description, credential_type, source, version, policy, created_at, updated_at
 		 FROM secrets WHERE user_id = $1 AND deleted_at IS NULL`+filter+
-			fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)),
+		 fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)),
 		args...,
 	)
 	if err != nil {
@@ -167,7 +167,7 @@ func (s *Service) ListSecrets(ctx context.Context, userID, name, projectID strin
 	var secrets []Secret
 	for rows.Next() {
 		var sec Secret
-		if err := rows.Scan(&sec.ID, &sec.UserID, &sec.Name, &sec.Description,
+		if err := rows.Scan(&sec.ID, &sec.UserID, &sec.ProjectID, &sec.Name, &sec.Description,
 			&sec.CredentialType, &sec.Source, &sec.Version,
 			&sec.Policy, &sec.CreatedAt, &sec.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning secret: %w", err)

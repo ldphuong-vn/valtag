@@ -6,6 +6,7 @@ export interface Secret {
   source: string
   status: string
   owner_id: string
+  project_id?: string
   created_at: string
   updated_at: string
 }
