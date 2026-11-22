@@ -321,14 +321,15 @@ export default function OverviewPage() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <Link href={`/projects/${p.id}/policies`} className="text-xs text-primary hover:underline">Policies</Link>
-                        <Button
-                          size="sm"
-                          variant={isCurrent ? 'ghost' : 'outline'}
-                          disabled={isCurrent}
-                          onClick={() => selectProject(p.id)}
-                        >
-                          {isCurrent ? 'Current' : 'Set current'}
-                        </Button>
+                        {!isCurrent && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => selectProject(p.id)}
+                          >
+                            Set current
+                          </Button>
+                        )}
                       </div>
                     </div>
                   )
