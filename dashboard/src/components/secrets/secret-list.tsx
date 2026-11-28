@@ -23,6 +23,8 @@ import { SecretPolicyBindingDialog } from './secret-policy-binding-dialog'
 export default function SecretList() {
   const [secrets, setSecrets] = useState<Secret[]>([])
   const [projectId, setProjectId] = useState<string | null>(null)
+  // mapping: project_id → project name, resolved from the current workspace
+  const [projectNames, setProjectNames] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Secret | null>(null)
@@ -43,6 +45,15 @@ export default function SecretList() {
   const [copied, setCopied] = useState(false)
   const [accessError, setAccessError] = useState('')
   const loadSeqRef = useRef(0)
+
+  async function loadProjectNames() {
+    const wsId = typeof window !== 'undefined' ? localStorage.getItem('valt_current_workspace') : null
+    if (!wsId) return
+    try {
+      const { projects } = await api.projects.list(wsId)
+      setProjectNames(Object.fromEntries((projects ?? []).map(p => [p.id, p.name])))
+    } catch { /* labels only — stay silent */ }
+  }
 
   async function loadBindingIndicators(list: Secret[], loadSeq: number) {
     if (list.length === 0) {
@@ -85,11 +96,19 @@ export default function SecretList() {
     }
   }
 
-  useEffect(() => { load() }, [])
-
   useEffect(() => {
-    const pid = typeof window !== 'undefined' ? localStorage.getItem('valt_current_project') : null
-    setProjectId(pid)
+    load()
+    loadProjectNames()
+    // context switch must refresh the list (secrets follow the current project)
+    const onContext = () => { load(); loadProjectNames() }
+    window.addEventListener('valtag:project-changed', onContext)
+    window.addEventListener('valtag:workspace-changed', onContext)
+    window.addEventListener('storage', onContext)
+    return () => {
+      window.removeEventListener('valtag:project-changed', onContext)
+      window.removeEventListener('valtag:workspace-changed', onContext)
+      window.removeEventListener('storage', onContext)
+    }
   }, [])
 
   async function handleDelete(id: string) {
@@ -211,6 +230,12 @@ export default function SecretList() {
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <span className="font-medium">{s.name}</span>
+                      {/* mapping: which project this secret lives in */}
+                      {s.project_id && (
+                        <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+                          {projectNames[s.project_id] ?? s.project_id.slice(0, 8) + '…'}
+                        </Badge>
+                      )}
                       {policyBoundBySecretId[s.id] === false && (
                         <Badge
                           variant="outline"

@@ -31,6 +31,11 @@ export default function SecretForm({ open, secret, projectId, onClose, onSuccess
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [confirmClose, setConfirmClose] = useState(false)
+  // Project picker (anh, 2026-11-21): the create dialog lets the user choose
+  // which project receives the secret — preselected with the current project,
+  // switchable. Edit mode keeps the original project (no move endpoint).
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
+  const [selectedProject, setSelectedProject] = useState<string>(projectId ?? '')
 
   useEffect(() => {
     if (secret) {
@@ -41,10 +46,22 @@ export default function SecretForm({ open, secret, projectId, onClose, onSuccess
       setValue('')
     } else {
       setName(''); setDescription(''); setCredentialType('api_key'); setSource(''); setValue('')
+      setSelectedProject(projectId ?? '')
     }
     setError('')
     setConfirmClose(false)
   }, [secret, open])
+
+  // Project options come from the current workspace (the same list the
+  // Projects page shows).
+  useEffect(() => {
+    if (!open || secret) return
+    const wsId = typeof window !== 'undefined' ? localStorage.getItem('valt_current_workspace') : null
+    if (!wsId) return
+    api.projects.list(wsId)
+      .then(r => setProjects(r.projects ?? []))
+      .catch(() => setProjects([]))
+  }, [open, secret])
 
   // Dirty = differs from the dialog's own starting state. The create dialog
   // starts with credentialType='api_key', so that default must not count as
@@ -79,7 +96,7 @@ export default function SecretForm({ open, secret, projectId, onClose, onSuccess
           credential_type: credentialType,
           source,
           value,
-          project_id: projectId ?? undefined,
+          project_id: selectedProject || projectId || undefined,
         })
         onCreated?.(created.id)
         onSuccess()
@@ -101,6 +118,24 @@ export default function SecretForm({ open, secret, projectId, onClose, onSuccess
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 py-2">
+          {!secret && (
+            <div className="space-y-1.5">
+              <Label htmlFor="secret-project">Project <span className="text-destructive">*</span></Label>
+              <Select value={selectedProject || undefined} onValueChange={setSelectedProject}>
+                <SelectTrigger id="secret-project"><SelectValue placeholder="Select project" /></SelectTrigger>
+                <SelectContent>
+                  {projects.map(p => (
+                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {projects.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  No projects in this workspace yet — pick a workspace with projects or create one from the Overview.
+                </p>
+              )}
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="name">Name <span className="text-destructive">*</span></Label>
             <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
