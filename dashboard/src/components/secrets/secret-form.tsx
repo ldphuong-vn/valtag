@@ -122,7 +122,12 @@ export default function SecretForm({ open, secret, projectId, onClose, onSuccess
             <div className="space-y-1.5">
               <Label htmlFor="secret-project">Project <span className="text-destructive">*</span></Label>
               <Select value={selectedProject || undefined} onValueChange={setSelectedProject}>
-                <SelectTrigger id="secret-project"><SelectValue placeholder="Select project" /></SelectTrigger>
+                <SelectTrigger id="secret-project">
+                  {/* custom Select copies the raw value into SelectValue — render the project name explicitly */}
+                  <span className={selectedProject ? '' : 'text-muted-foreground'}>
+                    {projects.find(p => p.id === selectedProject)?.name ?? 'Select project'}
+                  </span>
+                </SelectTrigger>
                 <SelectContent>
                   {projects.map(p => (
                     <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
