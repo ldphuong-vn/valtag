@@ -229,7 +229,9 @@ export default function PolicyTemplatesPage({ projectId, currentUserId }: Props)
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" onClick={() => openHistory(template)}><History className="w-4 h-4 mr-1" />History</Button>
                   <Button variant="outline" size="sm" disabled={!canManage} onClick={() => openClone(template)}><Copy className="w-4 h-4 mr-1" />Clone</Button>
-                  <Button size="sm" disabled={!canManage || template.is_system} onClick={() => openEdit(template)}>Edit</Button>
+                  <Button size="sm" disabled={!canManage} onClick={() => openEdit(template)} title="Edit the fallback policy — versioned like any other change">
+                    Edit
+                  </Button>
                 </div>
               </CardContent>
             </Card>

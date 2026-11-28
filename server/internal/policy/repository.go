@@ -615,7 +615,7 @@ func (r *Repository) GetActiveAgentPermission(ctx context.Context, secretID, age
 	return &p, nil
 }
 
-func (r *Repository) EnsureSystemTemplate(ctx context.Context, projectID, name, credentialType string, params PolicyParameters) error {
+func (r *Repository) EnsureSystemTemplate(ctx context.Context, projectID, name, description, credentialType string, params PolicyParameters) error {
 	paramsRaw, err := marshalParameters(params)
 	if err != nil {
 		return err
@@ -633,6 +633,13 @@ func (r *Repository) EnsureSystemTemplate(ctx context.Context, projectID, name, 
 		WHERE project_id = $1 AND is_system = TRUE AND lower(name) = lower($2)
 		LIMIT 1`, projectID, name).Scan(&templateID)
 	if err == nil {
+		// Backfill the explanation when the existing template has none —
+		// existing projects get the descriptions too, not just new ones.
+		if _, err := tx.Exec(ctx,
+			`UPDATE policy_templates SET description = $1 WHERE id = $2 AND COALESCE(description, '') = ''`,
+			description, templateID); err != nil {
+			return fmt.Errorf("backfill system template description: %w", err)
+		}
 		return tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -641,8 +648,8 @@ func (r *Repository) EnsureSystemTemplate(ctx context.Context, projectID, name, 
 
 	err = tx.QueryRow(ctx, `
 		INSERT INTO policy_templates (project_id, name, description, is_system, base_credential_type, parameters)
-		VALUES ($1, $2, '', TRUE, $3, $4::jsonb)
-		RETURNING id`, projectID, strings.TrimSpace(name), credentialType, paramsRaw).Scan(&templateID)
+		VALUES ($1, $2, $5, TRUE, $3, $4::jsonb)
+		RETURNING id`, projectID, strings.TrimSpace(name), credentialType, paramsRaw, description).Scan(&templateID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return tx.Commit(ctx)

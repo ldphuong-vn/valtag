@@ -20,15 +20,19 @@ func NewService(pool *pgxpool.Pool) *Service {
 type systemTemplateSeed struct {
 	Name           string
 	CredentialType string
+	Description    string
 }
 
+// Descriptions explain what each fallback policy enforces — the numbers come
+// from DefaultPolicyForTier(DeriveRiskTier(credentialType)) so the text can
+// never drift from the actual defaults.
 var defaultSystemTemplateSeeds = []systemTemplateSeed{
-	{Name: "Default API Key", CredentialType: "api_key"},
-	{Name: "Default DB Credential", CredentialType: "db_credential"},
-	{Name: "Default SSH Key", CredentialType: "ssh_key"},
-	{Name: "Default OAuth Token", CredentialType: "oauth_token"},
-	{Name: "Default Cloud Credential", CredentialType: "cloud_credential"},
-	{Name: "Default Personal Session", CredentialType: "personal_session"},
+	{Name: "Default API Key", CredentialType: "api_key", Description: "Fallback for api_key secrets not bound to a custom policy (low tier): leases up to 8h, auto-approved, no reason required, 50 requests/day."},
+	{Name: "Default DB Credential", CredentialType: "db_credential", Description: "Fallback for db_credential secrets (medium tier): leases up to 1h, approval + reason (≥10 chars) required, 20 requests/day, 5m cooldown."},
+	{Name: "Default SSH Key", CredentialType: "ssh_key", Description: "Fallback for ssh_key secrets (medium tier): leases up to 1h, approval + reason (≥10 chars) required, 20 requests/day, 5m cooldown."},
+	{Name: "Default OAuth Token", CredentialType: "oauth_token", Description: "Fallback for oauth_token secrets (medium tier): leases up to 1h, approval + reason (≥10 chars) required, 20 requests/day, 5m cooldown."},
+	{Name: "Default Cloud Credential", CredentialType: "cloud_credential", Description: "Fallback for cloud_credential secrets (high tier): leases up to 15m, approval + detailed reason (≥20 chars) required, single-use, access notifications on, 10 requests/day, 15m cooldown."},
+	{Name: "Default Personal Session", CredentialType: "personal_session", Description: "Fallback for personal_session secrets (high tier): leases up to 15m, approval + detailed reason required, single-use, access notifications on, 10 requests/day, 15m cooldown."},
 }
 
 func (s *Service) requireProjectAdmin(ctx context.Context, projectID, userID string) error {
@@ -64,7 +68,7 @@ func (s *Service) requireSecretPolicyAdmin(ctx context.Context, secret *SecretCo
 func (s *Service) SeedSystemTemplates(ctx context.Context, projectID string) error {
 	for _, item := range defaultSystemTemplateSeeds {
 		params := DefaultParametersForCredentialType(item.CredentialType)
-		if err := s.repo.EnsureSystemTemplate(ctx, projectID, item.Name, item.CredentialType, params); err != nil {
+		if err := s.repo.EnsureSystemTemplate(ctx, projectID, item.Name, item.Description, item.CredentialType, params); err != nil {
 			return err
 		}
 	}
@@ -116,9 +120,10 @@ func (s *Service) UpdateTemplate(ctx context.Context, templateID, userID string,
 	if err != nil {
 		return nil, err
 	}
-	if tpl.IsSystem {
-		return nil, ErrPolicyForbidden
-	}
+	// System templates ARE editable (2026-11-21, anh): they are the
+	// per-project fallback policies — project admins tune them to their risk
+	// appetite, versioned like any other change. Deletion stays blocked so a
+	// fallback can never disappear by accident.
 	if err := s.requireProjectAdmin(ctx, tpl.ProjectID, userID); err != nil {
 		return nil, err
 	}
